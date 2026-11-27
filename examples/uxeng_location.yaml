@@ -1,0 +1,49 @@
+name: uxeng-service-location-prd
+selectors:
+  appid: "uxeng"
+  service_name: "uxeng-service-location"
+lookback: 1h
+
+datasources:
+  # Application metrics live in PROMETHEUS | PRD | WEB (Mimir-PRD holds trace spanmetrics)
+  prometheus_uid: "P17E19A02412E8780"
+  loki_uid: "P605141AFEE327D1D"
+  tempo_uid: "P6B18802C8772F472"
+  # Profiling is not yet enabled on uxeng
+  pyroscope_uid: null
+
+selector_mapping:
+  # Mimir/Prometheus opted out of `appid` on backend metrics; set a key to null to exclude it
+  prometheus_labels:
+    appid: null
+    service_name: "service_name"
+  loki_labels:
+    appid: "appid"
+    service_name: "service_name"
+  tempo_attributes:
+    appid: "app.id"
+    service_name: "service.name"
+
+log_thresholds:
+  sample_limit: 100
+  min_logs_per_hour: 10
+  max_logs_per_minute: 5000
+  max_debug_ratio: 0.30
+  max_error_ratio: 0.15
+  max_duplicate_ratio: 0.40
+  max_boilerplate_ratio: 0.25
+  min_structured_ratio: 0.80
+  min_trace_correlation_ratio: 0.50
+  max_metadata_keys: 25
+  max_metadata_bytes: 4096
+  max_nested_json_ratio: 0.25
+  max_redundant_metadata_ratio: 0.30
+
+mcp:
+  transport: auto
+  url: "http://localhost:8000/mcp"
+  url_env: GRAFANA_MCP_URL
+  command: uvx
+  args: ["mcp-grafana"]
+  grafana_url_env: GRAFANA_URL
+  grafana_token_env: GRAFANA_SERVICE_ACCOUNT_TOKEN

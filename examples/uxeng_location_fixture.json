@@ -1,0 +1,227 @@
+{
+  "target_selectors": {
+    "appid": "uxeng",
+    "service_name": "uxeng-service-location"
+  },
+  "lookback": "1h",
+  "metrics": [
+    {
+      "name": "traces_spanmetrics_calls_total",
+      "metric_type": null,
+      "unit": null,
+      "help_text": null,
+      "labels": [
+        {
+          "service_name": "uxeng-service-location",
+          "service_namespace": "uxeng-prd",
+          "service_version": "1.0.0",
+          "deployment_environment": "prd",
+          "http_route": "/api/cities",
+          "http_response_status_code": "200"
+        }
+      ],
+      "unique_series_count": 142
+    },
+    {
+      "name": "traces_spanmetrics_latency_bucket",
+      "metric_type": null,
+      "unit": null,
+      "help_text": null,
+      "labels": [
+        {
+          "service_name": "uxeng-service-location",
+          "service_namespace": "uxeng-prd",
+          "service_version": "1.0.0",
+          "deployment_environment": "prd"
+        }
+      ],
+      "unique_series_count": 1136
+    }
+  ],
+  "log_stats": {
+    "total_lines": 20511,
+    "total_bytes": 740912558,
+    "buckets_per_minute": [301, 305, 345, 324, 332, 346, 347, 283, 297, 386],
+    "level_counts": {
+      "INFORMATION": 20379,
+      "ERROR": 132
+    }
+  },
+  "logs": [
+    {
+      "timestamp": "1795798415045853100",
+      "line": "HTTP GET /api/cities responded 200 in 19 ms",
+      "labels": {
+        "appid": "uxeng",
+        "deployment_environment": "prd",
+        "k8s_namespace_name": "uxeng-prd",
+        "service_name": "uxeng-service-location"
+      },
+      "structured_fields": {
+        "ActionId": "c87a81af-65f9-4872-8599-f64707789c72",
+        "ActionName": "Nessos.Api.Controllers.CityController.GetCities",
+        "ConnectionId": "0HNPPAP4L4T7R",
+        "CustomerIp": "203.0.113.10",
+        "CustomerIpAddress": "203.0.113.10",
+        "CustomerSession": "synth-session-token-placeholder-001",
+        "CustomerSessionId": "synth-session-token-placeholder-001",
+        "Http": "{\"direction\":\"Inbound\",\"duration\":19,\"request\":{\"headers\":{\"accept\":\"application/json\",\"host\":\"uxeng-service-location\"}}}",
+        "ParentId": "1f8d61c52bdfea04",
+        "RequestId": "0HNPPAP4L4T7R:00000001",
+        "RequestPath": "/api/cities",
+        "SpanId": "13d1b08d4279f67e",
+        "TraceId": "c3fe3da98f54bee740724cf51e738c2a",
+        "Uri": "/api/cities",
+        "_OriginalFormat_": "HTTP {method} {url} responded {status} in {duration} ms",
+        "appCountry": "fr",
+        "azure_resourcegroup_name": "MC_rg-web-aks-prd_aks-web-shrd-prd-frc-01_francecentral",
+        "azure_vm_name": "aks-business-vmss_54",
+        "azure_vm_scaleset_name": "aks-business-vmss",
+        "azure_vm_size": "Standard_D32ds_v5",
+        "cloud_provider": "azure",
+        "cloud_region": "FranceCentral",
+        "data": "{\"country\":\"fr\",\"direction\":\"Inbound\",\"duration\":19,\"status\":200}",
+        "detected_level": "Information",
+        "duration": 19,
+        "http_direction": "Inbound",
+        "http_duration": 19,
+        "http_origin": "/api/cities",
+        "http_startdate": "11/27/2026 16:53:35",
+        "http_status": 200,
+        "http_target_method": "GET",
+        "http_target_uri": "/api/cities",
+        "k8s_deployment_uid": "31c1ca4c-1e76-4aec-a5c0-7e5f623eec37",
+        "k8s_pod_uid": "74b93f0e-9ae0-4572-aa83-8d2b2c06579b",
+        "k8s_replicaset_uid": "4b365832-bc28-484b-8b22-1f0b6f2b870a",
+        "method": "GET",
+        "service_namespace": "uxeng-prd",
+        "service_version": "1.0.0",
+        "severity_text": "Information",
+        "span_id": "13d1b08d4279f67e",
+        "stack_trace": "{\"spanId\":\"13d1b08d4279f67e\",\"traceId\":\"c3fe3da98f54bee740724cf51e738c2a\",\"parentId\":\"1f8d61c52bdfea04\"}",
+        "status": 200,
+        "trace_id": "c3fe3da98f54bee740724cf51e738c2a",
+        "url": "/api/cities"
+      },
+      "level": "INFORMATION",
+      "trace_id": "c3fe3da98f54bee740724cf51e738c2a",
+      "span_id": "13d1b08d4279f67e"
+    },
+    {
+      "timestamp": "1795798415045500500",
+      "line": "HTTP GET /api/place responded 200 in 6 ms",
+      "labels": {
+        "appid": "uxeng",
+        "deployment_environment": "prd",
+        "k8s_namespace_name": "uxeng-prd",
+        "service_name": "uxeng-service-location"
+      },
+      "structured_fields": {
+        "ActionId": "d87a81af-65f9-4872-8599-f64707789c73",
+        "ActionName": "Nessos.Api.Controllers.PlaceController.GetPlace",
+        "ConnectionId": "0HNPPAP4L4T7S",
+        "CustomerIp": "203.0.113.11",
+        "CustomerIpAddress": "203.0.113.11",
+        "CustomerSession": "synth-session-token-placeholder-002",
+        "CustomerSessionId": "synth-session-token-placeholder-002",
+        "Http": "{\"direction\":\"Inbound\",\"duration\":6,\"request\":{\"headers\":{\"accept\":\"application/json\",\"host\":\"uxeng-service-location\"}}}",
+        "ParentId": "31c65d2c147d7e54",
+        "RequestId": "0HNPPAP4L4T7S:00000001",
+        "RequestPath": "/api/place",
+        "SpanId": "24b3019e496a379c",
+        "TraceId": "cfc1d563190a8146fb89e1e0493d5304",
+        "Uri": "/api/place",
+        "_OriginalFormat_": "HTTP {method} {url} responded {status} in {duration} ms",
+        "appCountry": "fr",
+        "azure_resourcegroup_name": "MC_rg-web-aks-prd_aks-web-shrd-prd-frc-01_francecentral",
+        "azure_vm_name": "aks-business-vmss_54",
+        "azure_vm_scaleset_name": "aks-business-vmss",
+        "azure_vm_size": "Standard_D32ds_v5",
+        "cloud_provider": "azure",
+        "cloud_region": "FranceCentral",
+        "data": "{\"country\":\"fr\",\"direction\":\"Inbound\",\"duration\":6,\"status\":200}",
+        "detected_level": "Information",
+        "duration": 6,
+        "http_direction": "Inbound",
+        "http_duration": 6,
+        "http_origin": "/api/place",
+        "http_startdate": "11/27/2026 16:53:35",
+        "http_status": 200,
+        "http_target_method": "GET",
+        "http_target_uri": "/api/place",
+        "k8s_deployment_uid": "31c1ca4c-1e76-4aec-a5c0-7e5f623eec37",
+        "k8s_pod_uid": "74b93f0e-9ae0-4572-aa83-8d2b2c06579b",
+        "k8s_replicaset_uid": "4b365832-bc28-484b-8b22-1f0b6f2b870a",
+        "method": "GET",
+        "service_namespace": "uxeng-prd",
+        "service_version": "1.0.0",
+        "severity_text": "Information",
+        "span_id": "24b3019e496a379c",
+        "stack_trace": "{\"spanId\":\"24b3019e496a379c\",\"traceId\":\"cfc1d563190a8146fb89e1e0493d5304\",\"parentId\":\"31c65d2c147d7e54\"}",
+        "status": 200,
+        "trace_id": "cfc1d563190a8146fb89e1e0493d5304",
+        "url": "/api/place"
+      },
+      "level": "INFORMATION",
+      "trace_id": "cfc1d563190a8146fb89e1e0493d5304",
+      "span_id": "24b3019e496a379c"
+    }
+  ],
+  "traces": [
+    {
+      "trace_id": "cfc1d563190a8146fb89e1e0493d5304",
+      "spans": [
+        {
+          "span_id": "734373b4cf15fb1d",
+          "parent_span_id": "5fe702cea7cf855d",
+          "name": "GET /api/location/{**catch-all}",
+          "service_name": "uxeng-service-api",
+          "status_code": "STATUS_CODE_UNSET",
+          "resource_attributes": {
+            "app.id": "uxeng",
+            "service.name": "uxeng-service-api",
+            "service.version": "1.0.0",
+            "deployment.environment": "prd"
+          },
+          "span_attributes": {
+            "http.request.method": "GET"
+          }
+        },
+        {
+          "span_id": "31c65d2c147d7e54",
+          "parent_span_id": "734373b4cf15fb1d",
+          "name": "GET",
+          "service_name": "uxeng-service-api",
+          "status_code": "STATUS_CODE_UNSET",
+          "resource_attributes": {
+            "app.id": "uxeng",
+            "service.name": "uxeng-service-api",
+            "service.version": "1.0.0",
+            "deployment.environment": "prd"
+          },
+          "span_attributes": {
+            "http.request.method": "GET",
+            "http.response.status_code": 200
+          }
+        },
+        {
+          "span_id": "24b3019e496a379c",
+          "parent_span_id": "31c65d2c147d7e54",
+          "name": "GET api/place",
+          "service_name": "uxeng-service-location",
+          "status_code": "STATUS_CODE_UNSET",
+          "resource_attributes": {
+            "app.id": "uxeng",
+            "service.name": "uxeng-service-location",
+            "service.version": "1.0.0",
+            "deployment.environment": "prd"
+          },
+          "span_attributes": {
+            "http.request.method": "GET",
+            "http.response.status_code": 200
+          }
+        }
+      ]
+    }
+  ]
+}

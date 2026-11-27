@@ -39,7 +39,7 @@ def evaluate_bundle(bundle: TelemetryBundle, config: TargetConfig) -> ScoreRepor
 
     return ScoreReport(
         target_name=config.name,
-        selector=f"{config.selector_key}={config.selector_value}",
+        selector=config.selector_display,
         lookback=config.lookback,
         overall_score=_weighted_score(results),
         signal_scores=signal_scores,

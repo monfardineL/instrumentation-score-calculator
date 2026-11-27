@@ -95,4 +95,5 @@ class FixtureProvider:
             traces=traces,
             profiling=profiling,
             collection_errors=dict(raw.get("collection_errors", {})),
+            target_selectors=dict(raw.get("target_selectors") or config.selectors),
         )

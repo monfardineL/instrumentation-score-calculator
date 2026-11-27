@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import json
 import re
 from collections import Counter
+from typing import Any
 
 from isc.models import Impact, LogEntry, RuleResult, Signal, TargetConfig, TelemetryBundle
 from isc.rules.base import register_rule, skipped_result
@@ -13,8 +15,57 @@ _SECRET_PATTERNS = [
     re.compile(r"(password|passwd|secret|api_key|apikey|token)\s*[:=]\s*['\"]?[^\s'\"]{6,}", re.IGNORECASE),
     re.compile(r"-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----"),
 ]
+_SENSITIVE_KEY_RE = re.compile(
+    r"(password|passwd|secret|api_?key|access_?token|refresh_?token|private_?key|authorization)",
+    re.IGNORECASE,
+)
+_REDACTED_VAL_RE = re.compile(r"^(\*+|\[?redacted\]?|xxx+|null|none|<redacted>)$", re.IGNORECASE)
 
-_STANDARD_LEVELS = {"TRACE", "DEBUG", "INFO", "WARN", "WARNING", "ERROR", "FATAL", "CRITICAL"}
+_STANDARD_LEVELS = {"TRACE", "DEBUG", "INFO", "WARN", "ERROR", "FATAL", "CRITICAL"}
+_LEVEL_ALIASES = {
+    "INFORMATION": "INFO",
+    "WARNING": "WARN",
+    "WRN": "WARN",
+    "ERR": "ERROR",
+    "DBG": "DEBUG",
+    "VRB": "TRACE",
+    "VERBOSE": "TRACE",
+    "FTL": "FATAL",
+    "CRIT": "CRITICAL",
+}
+
+_TRACE_INFRA_BLOAT_KEYS = {
+    "http",
+    "http_direction",
+    "http_duration",
+    "http_origin",
+    "http_startdate",
+    "http_status",
+    "http_target_api",
+    "http_target_method",
+    "http_target_uri",
+    "azure_resourcegroup_name",
+    "azure_vm_name",
+    "azure_vm_scaleset_name",
+    "azure_vm_size",
+    "k8s_deployment_uid",
+    "k8s_pod_uid",
+    "k8s_replicaset_uid",
+    "customersession",
+    "customersessionid",
+    "customerip",
+    "customeripaddress",
+    "data",
+}
+
+_SEMANTIC_ALIAS_PAIRS = (
+    ("customerip", "customeripaddress"),
+    ("customersession", "customersessionid"),
+    ("httpduration", "duration"),
+    ("httpstatus", "status"),
+    ("httptargeturi", "url"),
+    ("httptargetmethod", "method"),
+)
 
 
 def _extract_message(entry: LogEntry) -> str:
@@ -25,6 +76,56 @@ def _extract_message(entry: LogEntry) -> str:
             if isinstance(val, str) and val.strip():
                 return val.strip()
     return entry.line.strip()
+
+
+def _iter_structured_kv(fields: dict[str, Any], prefix: str = "") -> list[tuple[str, str]]:
+    """Flatten structured_fields key/value strings for secret scanning."""
+    pairs: list[tuple[str, str]] = []
+    for k, v in fields.items():
+        full_key = f"{prefix}.{k}" if prefix else str(k)
+        if isinstance(v, dict):
+            pairs.extend(_iter_structured_kv(v, full_key))
+        elif isinstance(v, list):
+            for idx, item in enumerate(v):
+                if isinstance(item, dict):
+                    pairs.extend(_iter_structured_kv(item, f"{full_key}[{idx}]"))
+                elif item is not None:
+                    pairs.append((full_key, str(item)))
+        elif v is not None:
+            pairs.append((full_key, str(v)))
+    return pairs
+
+
+def _is_nested_json_value(value: Any) -> bool:
+    if isinstance(value, (dict, list)):
+        return len(json.dumps(value, ensure_ascii=False)) >= 32
+    if isinstance(value, str):
+        s = value.strip()
+        return len(s) >= 32 and (
+            (s.startswith("{") and s.endswith("}")) or (s.startswith("[") and s.endswith("]"))
+        )
+    return False
+
+
+def _detect_duplicate_aliases(keys: list[str]) -> list[str]:
+    """Detect casing/separator duplicates or known synonymous field pairs within one log."""
+    norm_groups: dict[str, list[str]] = {}
+    for k in keys:
+        norm = re.sub(r"[^a-z0-9]", "", k.lower())
+        if norm:
+            norm_groups.setdefault(norm, []).append(k)
+
+    duplicates: list[str] = []
+    for group in norm_groups.values():
+        if len(group) > 1:
+            duplicates.append("/".join(sorted(group)))
+
+    norm_to_orig = {norm: origs[0] for norm, origs in norm_groups.items()}
+    for left, right in _SEMANTIC_ALIAS_PAIRS:
+        if left in norm_to_orig and right in norm_to_orig:
+            duplicates.append(f"{norm_to_orig[left]}/{norm_to_orig[right]}")
+
+    return duplicates
 
 
 @register_rule(
@@ -42,6 +143,7 @@ def check_log_structure_and_metadata(bundle: TelemetryBundle, config: TargetConf
         )
 
     th = config.log_thresholds
+    target_log_labels = {k for k, _ in config.matchers_for(Signal.LOGS)}
     structured_count = sum(1 for log in bundle.logs if len(log.structured_fields) >= 2)
     metadata_count = sum(
         1
@@ -49,8 +151,9 @@ def check_log_structure_and_metadata(bundle: TelemetryBundle, config: TargetConf
         if len(log.labels) >= 1 and (
             "service.name" in log.labels
             or "service_name" in log.labels
-            or config.label_for(Signal.LOGS) in log.labels
             or "service.name" in log.structured_fields
+            or "service_name" in log.structured_fields
+            or any(lbl in log.labels for lbl in target_log_labels)
         )
     )
 
@@ -114,7 +217,7 @@ def check_log_trace_correlation(bundle: TelemetryBundle, config: TargetConfig) -
     signal=Signal.LOGS,
     title="No sensitive data or credentials in logs",
     impact=Impact.CRITICAL,
-    description="Logs must not expose bearer tokens, passwords, API keys, or private keys.",
+    description="Logs must not expose bearer tokens, passwords, API keys, or private keys in lines or structured metadata.",
 )
 def check_log_secrets(bundle: TelemetryBundle, config: TargetConfig) -> RuleResult:
     if not bundle.logs:
@@ -125,9 +228,22 @@ def check_log_secrets(bundle: TelemetryBundle, config: TargetConfig) -> RuleResu
 
     flagged: list[str] = []
     for log in bundle.logs:
+        matched = False
         for pat in _SECRET_PATTERNS:
             if pat.search(log.line):
-                flagged.append(f"Matched pattern `{pat.pattern[:32]}...` at {log.timestamp}")
+                flagged.append(f"Matched pattern `{pat.pattern[:32]}...` in log line at {log.timestamp}")
+                matched = True
+                break
+        if matched:
+            continue
+
+        for key, val in _iter_structured_kv(log.structured_fields):
+            if any(pat.search(val) for pat in _SECRET_PATTERNS):
+                flagged.append(f"Matched secret pattern in metadata field '{key}' at {log.timestamp}")
+                break
+            leaf = key.rsplit(".", 1)[-1].split("[", 1)[0]
+            if _SENSITIVE_KEY_RE.search(leaf) and len(val.strip()) >= 6 and not _REDACTED_VAL_RE.match(val.strip()):
+                flagged.append(f"Potential unredacted secret in metadata key '{key}' at {log.timestamp}")
                 break
 
     passed = len(flagged) == 0
@@ -142,7 +258,7 @@ def check_log_secrets(bundle: TelemetryBundle, config: TargetConfig) -> RuleResu
         summary=(
             f"No credential/token patterns found in {len(bundle.logs)} sampled logs."
             if passed
-            else f"Found {len(flagged)} log line(s) matching sensitive credential patterns."
+            else f"Found {len(flagged)} log entry/entries with sensitive credential patterns."
         ),
         evidence=flagged[:5],
         remediation="Redact secrets at the logger or with an OTLP Collector `redaction` / `transform` processor before Loki ingestion.",
@@ -213,17 +329,22 @@ def check_log_volume_over_time(bundle: TelemetryBundle, config: TargetConfig) ->
     description="Logs should use standardized severity levels without DEBUG flooding or elevated ERROR ratios.",
 )
 def check_log_levels(bundle: TelemetryBundle, config: TargetConfig) -> RuleResult:
-    counts = dict(bundle.log_stats.level_counts)
-    if not counts and bundle.logs:
+    raw_counts = dict(bundle.log_stats.level_counts)
+    if not raw_counts and bundle.logs:
         for log in bundle.logs:
             lvl = (log.level or "UNKNOWN").upper()
-            counts[lvl] = counts.get(lvl, 0) + 1
+            raw_counts[lvl] = raw_counts.get(lvl, 0) + 1
 
-    if not counts:
+    if not raw_counts:
         return skipped_result(
             "LOG-005", Signal.LOGS, "Log level quality and distribution", Impact.IMPORTANT,
             "No log level data available.",
         )
+
+    counts: dict[str, int] = {}
+    for k, v in raw_counts.items():
+        canon = _LEVEL_ALIASES.get(k.strip().upper(), k.strip().upper())
+        counts[canon] = counts.get(canon, 0) + v
 
     th = config.log_thresholds
     total = sum(counts.values())
@@ -310,4 +431,111 @@ def check_log_relevance(bundle: TelemetryBundle, config: TargetConfig) -> RuleRe
         summary=f"Boilerplate: {boilerplate_ratio:.0%}, duplicates: {duplicate_ratio:.0%}, empty: {empty_ratio:.0%} across {total} logs.",
         evidence=issues,
         remediation="Filter /healthz & /metrics access logs in the OTLP Collector and deduplicate/rate-limit repetitive log messages.",
+    )
+
+
+@register_rule(
+    rule_id="LOG-007",
+    signal=Signal.LOGS,
+    title="Structured metadata hygiene & payload discipline",
+    impact=Impact.IMPORTANT,
+    description="Structured metadata should stay lean without key bloat, nested JSON blobs, or fields already captured in traces/resource labels.",
+)
+def check_structured_metadata_hygiene(bundle: TelemetryBundle, config: TargetConfig) -> RuleResult:
+    structured_logs = [log for log in bundle.logs if log.structured_fields]
+    if not structured_logs:
+        return skipped_result(
+            "LOG-007",
+            Signal.LOGS,
+            "Structured metadata hygiene & payload discipline",
+            Impact.IMPORTANT,
+            "No structured metadata fields available to evaluate.",
+        )
+
+    th = config.log_thresholds
+    total = len(structured_logs)
+    key_counts: list[int] = []
+    byte_sizes: list[int] = []
+    nested_logs = 0
+    redundant_logs = 0
+    nested_key_hits: Counter[str] = Counter()
+    alias_hits: Counter[str] = Counter()
+    redundant_key_hits: Counter[str] = Counter()
+
+    for log in structured_logs:
+        sf = log.structured_fields
+        key_counts.append(len(sf))
+        byte_sizes.append(len(json.dumps(sf, ensure_ascii=False).encode("utf-8")))
+
+        nested_found = False
+        for k, v in sf.items():
+            if _is_nested_json_value(v):
+                nested_found = True
+                nested_key_hits[k] += 1
+        if nested_found:
+            nested_logs += 1
+
+        aliases = _detect_duplicate_aliases(list(sf.keys()))
+        for pair in aliases:
+            alias_hits[pair] += 1
+
+        lvl_canon = _LEVEL_ALIASES.get((log.level or "").upper(), (log.level or "").upper())
+        non_error_stack = "stack_trace" in {k.lower() for k in sf} and lvl_canon not in {"ERROR", "FATAL", "CRITICAL"}
+        bloat_keys = [k for k in sf if k.lower() in _TRACE_INFRA_BLOAT_KEYS]
+        for bk in bloat_keys:
+            redundant_key_hits[bk] += 1
+
+        if aliases or non_error_stack or len(bloat_keys) >= 4:
+            redundant_logs += 1
+
+    avg_keys = sum(key_counts) / total
+    max_keys = max(key_counts)
+    avg_bytes = sum(byte_sizes) / total
+    max_bytes = max(byte_sizes)
+    nested_ratio = nested_logs / total
+    redundant_ratio = redundant_logs / total
+
+    issues: list[str] = []
+    if avg_keys > th.max_metadata_keys:
+        issues.append(
+            f"Metadata key bloat: avg {avg_keys:.1f} keys/log, max {max_keys} (threshold <= {th.max_metadata_keys})."
+        )
+    if avg_bytes > th.max_metadata_bytes:
+        issues.append(
+            f"Metadata payload bloat: avg {avg_bytes:.0f} B/log, max {max_bytes} B (threshold <= {th.max_metadata_bytes} B)."
+        )
+    if nested_ratio > th.max_nested_json_ratio:
+        top_nested = ", ".join(f"{k} ({c})" for k, c in nested_key_hits.most_common(4))
+        issues.append(
+            f"Nested JSON blobs in metadata on {nested_ratio:.0%} of logs (threshold <= {th.max_nested_json_ratio:.0%}; keys: {top_nested})."
+        )
+    if redundant_ratio > th.max_redundant_metadata_ratio:
+        parts: list[str] = []
+        if alias_hits:
+            parts.append("duplicate aliases: " + ", ".join(k for k, _ in alias_hits.most_common(3)))
+        if redundant_key_hits:
+            parts.append("trace/infra fields: " + ", ".join(k for k, _ in redundant_key_hits.most_common(4)))
+        detail = "; ".join(parts) if parts else "redundant trace/infra fields"
+        issues.append(
+            f"Redundant/trace-duplicating metadata on {redundant_ratio:.0%} of logs ({detail})."
+        )
+
+    passed = len(issues) == 0
+    score_ratio = 1.0 if passed else max(0.0, round(1.0 - 0.25 * len(issues), 2))
+    return RuleResult(
+        rule_id="LOG-007",
+        signal=Signal.LOGS,
+        title="Structured metadata hygiene & payload discipline",
+        impact=Impact.IMPORTANT,
+        passed=passed,
+        score_ratio=score_ratio,
+        summary=(
+            f"Avg {avg_keys:.1f} keys ({avg_bytes:.0f} B)/log; "
+            f"nested blobs: {nested_ratio:.0%}, redundant/alias metadata: {redundant_ratio:.0%}."
+        ),
+        evidence=issues,
+        remediation=(
+            "Keep HTTP payloads, stack traces on info logs, and VM/K8s UIDs out of Loki structured metadata—"
+            "rely on Tempo spans/resource attributes and deduplicate casing aliases in the OTLP Collector transform processor."
+        ),
     )

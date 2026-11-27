@@ -45,12 +45,16 @@ class DatasourceConfig:
 
 @dataclass(slots=True)
 class SelectorMapping:
-    """How the target key-value selector maps to each signal's label/attribute."""
+    """How target key-value selectors map to each signal's labels/attributes."""
 
     prometheus_label: str | None = None
     loki_label: str | None = None
     tempo_attribute: str | None = None
     pyroscope_label: str | None = None
+    prometheus_labels: dict[str, str | None] = field(default_factory=dict)
+    loki_labels: dict[str, str | None] = field(default_factory=dict)
+    tempo_attributes: dict[str, str | None] = field(default_factory=dict)
+    pyroscope_labels: dict[str, str | None] = field(default_factory=dict)
 
 
 @dataclass(slots=True)
@@ -66,6 +70,10 @@ class LogQualityThresholds:
     max_boilerplate_ratio: float = 0.30
     min_structured_ratio: float = 0.80
     min_trace_correlation_ratio: float = 0.50
+    max_metadata_keys: int = 25
+    max_metadata_bytes: int = 4096
+    max_nested_json_ratio: float = 0.25
+    max_redundant_metadata_ratio: float = 0.30
     boilerplate_patterns: list[str] = field(
         default_factory=lambda: [
             r"^GET /(health|healthz|ready|readyz|livez|metrics)\b",
@@ -95,24 +103,77 @@ class TargetConfig:
     """Top-level configuration for scoring a specific application context."""
 
     name: str
-    selector_key: str
-    selector_value: str
+    selector_key: str = ""
+    selector_value: str = ""
     lookback: str = "1h"
     datasources: DatasourceConfig = field(default_factory=DatasourceConfig)
     selector_mapping: SelectorMapping = field(default_factory=SelectorMapping)
     log_thresholds: LogQualityThresholds = field(default_factory=LogQualityThresholds)
     mcp: MCPConfig = field(default_factory=MCPConfig)
     disabled_rules: list[str] = field(default_factory=list)
+    selectors: dict[str, str] = field(default_factory=dict)
 
-    def label_for(self, signal: Signal) -> str:
+    def __post_init__(self) -> None:
+        if not self.selectors and self.selector_key and self.selector_value:
+            self.selectors = {self.selector_key: self.selector_value}
+        elif self.selectors and (not self.selector_key or not self.selector_value):
+            first_key, first_val = next(iter(self.selectors.items()))
+            self.selector_key = first_key
+            self.selector_value = first_val
+
+    @property
+    def selector_display(self) -> str:
+        """Human-readable representation of all configured target selectors."""
+        if self.selectors:
+            return ", ".join(f"{k}={v}" for k, v in self.selectors.items())
+        return f"{self.selector_key}={self.selector_value}"
+
+    def _mapping_for(self, signal: Signal) -> tuple[str | None, dict[str, str | None]]:
+        if signal == Signal.METRICS:
+            return self.selector_mapping.prometheus_label, self.selector_mapping.prometheus_labels
+        if signal == Signal.LOGS:
+            return self.selector_mapping.loki_label, self.selector_mapping.loki_labels
+        if signal == Signal.TRACES:
+            return self.selector_mapping.tempo_attribute, self.selector_mapping.tempo_attributes
+        if signal == Signal.PROFILING:
+            return self.selector_mapping.pyroscope_label, self.selector_mapping.pyroscope_labels
+        return None, {}
+
+    def label_for(self, signal: Signal, key: str | None = None) -> str:
         """Return the label/attribute name to filter on for a given signal."""
-        mapping = {
-            Signal.METRICS: self.selector_mapping.prometheus_label,
-            Signal.LOGS: self.selector_mapping.loki_label,
-            Signal.TRACES: self.selector_mapping.tempo_attribute,
-            Signal.PROFILING: self.selector_mapping.pyroscope_label,
-        }
-        return mapping.get(signal) or self.selector_key
+        target_key = key or self.selector_key
+        legacy, per_key = self._mapping_for(signal)
+        if target_key in per_key:
+            mapped = per_key[target_key]
+            return mapped or target_key
+        if legacy and (key is None or len(self.selectors) <= 1):
+            return legacy
+        return target_key
+
+    def matchers_for(self, signal: Signal) -> list[tuple[str, str]]:
+        """Return resolved (label/attribute, value) pairs for querying a signal."""
+        items = list(self.selectors.items())
+        if not items and self.selector_key and self.selector_value:
+            items = [(self.selector_key, self.selector_value)]
+
+        legacy, per_key = self._mapping_for(signal)
+        matchers: list[tuple[str, str]] = []
+        for key, value in items:
+            if key in per_key:
+                mapped = per_key[key]
+                if mapped is None or not str(mapped).strip():
+                    continue
+                matchers.append((str(mapped).strip(), value))
+            elif len(items) == 1 and legacy:
+                matchers.append((legacy, value))
+            else:
+                matchers.append((key, value))
+        return matchers
+
+    def target_service_names(self) -> set[str]:
+        """Return explicit service names present in target selectors, if any."""
+        service_keys = {"service_name", "service.name", "k8s_deployment_name", "k8s.deployment.name"}
+        return {v for k, v in self.selectors.items() if k in service_keys and v}
 
 
 @dataclass(slots=True)
@@ -186,15 +247,24 @@ class ProfileSummary:
 class TelemetryBundle:
     """All telemetry collected for a single target evaluation."""
 
-    target_key: str
-    target_value: str
-    lookback: str
+    target_key: str = ""
+    target_value: str = ""
+    lookback: str = "1h"
     metrics: list[MetricSeries] = field(default_factory=list)
     logs: list[LogEntry] = field(default_factory=list)
     log_stats: LogStats = field(default_factory=LogStats)
     traces: list[TraceSummary] = field(default_factory=list)
     profiling: ProfileSummary = field(default_factory=ProfileSummary)
     collection_errors: dict[str, str] = field(default_factory=dict)
+    target_selectors: dict[str, str] = field(default_factory=dict)
+
+    def __post_init__(self) -> None:
+        if not self.target_selectors and self.target_key and self.target_value:
+            self.target_selectors = {self.target_key: self.target_value}
+        elif self.target_selectors and (not self.target_key or not self.target_value):
+            first_key, first_val = next(iter(self.target_selectors.items()))
+            self.target_key = first_key
+            self.target_value = first_val
 
 
 @dataclass(slots=True)

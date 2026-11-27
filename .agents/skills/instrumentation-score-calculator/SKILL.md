@@ -13,9 +13,9 @@ description: >-
 `isc` is a Python CLI tool that calculates a repeatable **0–100 instrumentation quality score** (inspired by [`instrumentation-score/spec`](https://github.com/instrumentation-score/spec)) for applications emitting OpenTelemetry (OTLP) telemetry into a Grafana stack.
 
 Core design principles:
-1. **Multi-context scoping via key-value selector + explicit datasources:**
-   - Instead of assuming one global Prometheus job, every evaluation targets a `key=value` selector (e.g., `appid=tms`) and explicit Grafana datasource UIDs (`prometheus_uid`, `loki_uid`, `tempo_uid`, `pyroscope_uid`).
-   - `selector_mapping` in `isc.yaml` handles cases where backends store the selector under different label/attribute names.
+1. **Multi-context scoping via unlimited key-value selectors + explicit datasources:**
+   - Every evaluation supports one or more `key=value` selectors (e.g., `appid=uxeng, service_name=uxeng-service-location`) and explicit Grafana datasource UIDs (`prometheus_uid`, `loki_uid`, `tempo_uid`, `pyroscope_uid`).
+   - `selector_mapping` in `isc.yaml` handles per-key mapping across signals (`prometheus_labels`, `loki_labels`, `tempo_attributes`, `pyroscope_labels`), including `null` to opt out of dimensions a backend does not index (such as `appid` on Prometheus/Mimir).
 2. **All 5 signal categories (`RES`, `MET`, `LOG`, `SPA`, `PRO`):**
    - Goes beyond metrics to evaluate **Resource attributes**, **Metrics** (Prometheus/Mimir), **Logs** (Loki), **Traces** (Tempo), and **Continuous Profiling** (Pyroscope).
 3. **Grafana MCP (`mcp-grafana`) as the unified gateway:**
@@ -47,14 +47,15 @@ instrumentation-score-calculator/
 │   ├── providers/
 │   │   ├── __init__.py
 │   │   ├── base.py                 # `TelemetryProvider` Protocol
-│   │   ├── mcp_grafana.py          # `GrafanaMCPProvider` (mcp-grafana stdio client)
+│   │   ├── mcp_grafana.py          # `GrafanaMCPProvider` (mcp-grafana client)
+│   │   ├── mcp_parsers.py          # Pure query builders & live mcp-grafana payload parsers
 │   │   └── fixture.py              # `FixtureProvider` (offline JSON loader)
 │   └── rules/
 │       ├── __init__.py             # Imports all rule modules to populate `ALL_RULES`
 │       ├── base.py                 # `register_rule`, `ALL_RULES`, `skipped_result`
 │       ├── resource.py             # RES-001..003 (service.name, service.version, deployment.environment)
 │       ├── metrics.py              # MET-001..003 (naming, metadata, high-cardinality labels/series)
-│       ├── logs.py                 # LOG-001..006 (structure/metadata, trace correlation, secrets, volume, levels, relevance)
+│       ├── logs.py                 # LOG-001..007 (structure/metadata, trace correlation, secrets, volume, levels, relevance, metadata hygiene)
 │       ├── traces.py               # SPA-001..003 (span name cardinality, context propagation, semantic attrs)
 │       └── profiling.py            # PRO-001..003 (active profiling, CPU+memory types, symbolization)
 └── tests/
@@ -80,20 +81,26 @@ instrumentation-score-calculator/
 ## 4. Ways of Working (For AI Agents)
 
 ### Running Locally & Testing
-Always use `uv` in the repository root:
+Use `venv` + `requirements-dev.txt` (or `uv` where installed) in the repository root:
 
 ```bash
-# Install/sync dependencies including pytest
-uv sync --extra dev
+# Option A: Python venv + pip
+python3 -m venv .venv
+source .venv/bin/activate
+pip install -r requirements-dev.txt
+pip install -e .
+pytest -v
 
-# Run unit tests
+# Option B: uv
+uv sync --extra dev
 uv run pytest -v
 
-# Run CLI against the offline fixture
-uv run isc score --config examples/isc.yaml --fixture examples/tms_fixture.json
+# Run CLI against offline fixtures
+isc score --config examples/isc.yaml --fixture examples/tms_fixture.json
+isc score --config examples/uxeng_location.yaml --fixture examples/uxeng_location_fixture.json
 
 # List all registered rules
-uv run isc rules
+isc rules
 ```
 
 ### Adding a New Rule

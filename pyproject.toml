@@ -5,6 +5,7 @@ description = "CLI tool to evaluate telemetry instrumentation quality across Pro
 readme = "README.md"
 requires-python = ">=3.11"
 dependencies = [
+    "httpx>=0.27.0",
     "mcp>=1.0.0",
     "pyyaml>=6.0",
     "rich>=13.7.0",

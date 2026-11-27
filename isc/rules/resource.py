@@ -37,6 +37,45 @@ def _collect_resource_keys(bundle: TelemetryBundle) -> tuple[set[str], int]:
     return keys, signals_present
 
 
+_SERVICE_NAME_KEYS = ("service.name", "service_name", "exported_service_name")
+
+
+def _is_placeholder_service_name(value: str) -> bool:
+    s = value.strip()
+    if not s:
+        return True
+    lower = s.lower()
+    return lower.startswith("unknown_service") or "${" in s or s == "present"
+
+
+def _collect_service_names(bundle: TelemetryBundle) -> list[str]:
+    names: list[str] = []
+    for m in bundle.metrics:
+        for lbl in m.labels:
+            for k in _SERVICE_NAME_KEYS:
+                if k in lbl and lbl[k] is not None:
+                    names.append(str(lbl[k]))
+    for log in bundle.logs:
+        for k in ("service.name", "service_name"):
+            if k in log.labels and log.labels[k] is not None:
+                names.append(str(log.labels[k]))
+            if k in log.structured_fields and log.structured_fields[k] is not None:
+                names.append(str(log.structured_fields[k]))
+        res = log.structured_fields.get("resource")
+        if isinstance(res, dict):
+            for k in ("service.name", "service_name"):
+                if k in res and res[k] is not None:
+                    names.append(str(res[k]))
+    for trace in bundle.traces:
+        for span in trace.spans:
+            if span.service_name:
+                names.append(span.service_name)
+            for k in ("service.name", "service_name"):
+                if k in span.resource_attributes and span.resource_attributes[k] is not None:
+                    names.append(str(span.resource_attributes[k]))
+    return names
+
+
 @register_rule(
     rule_id="RES-001",
     signal=Signal.RESOURCE,
@@ -52,16 +91,47 @@ def check_service_name(bundle: TelemetryBundle, config: TargetConfig) -> RuleRes
             "No telemetry signals collected to evaluate resource attributes.",
         )
 
-    has_service_name = any(k in keys for k in ("service.name", "service_name", "exported_service_name"))
+    has_key = any(k in keys for k in _SERVICE_NAME_KEYS)
+    observed = _collect_service_names(bundle)
+    real_values = [v for v in observed if v.strip() != "present"]
+    invalid = sorted({v for v in real_values if _is_placeholder_service_name(v)})
+    valid = sorted({v for v in real_values if not _is_placeholder_service_name(v)})
+
+    if not has_key:
+        passed = False
+        score_ratio = 0.0
+        summary = "Missing service.name / service_name across signals."
+        evidence: list[str] = []
+    elif invalid and not valid:
+        passed = False
+        score_ratio = 0.0
+        summary = f"service.name uses unset/placeholder value(s): {', '.join(invalid[:3])}."
+        evidence = invalid[:5]
+    elif invalid:
+        passed = False
+        score_ratio = 0.5
+        summary = f"service.name present ({', '.join(valid[:3])}) but also saw placeholder(s): {', '.join(invalid[:3])}."
+        evidence = invalid[:5]
+    else:
+        passed = True
+        score_ratio = 1.0
+        summary = (
+            f"service.name is present ({', '.join(valid[:3])})."
+            if valid
+            else "service.name is present."
+        )
+        evidence = []
+
     return RuleResult(
         rule_id="RES-001",
         signal=Signal.RESOURCE,
         title="service.name resource attribute present",
         impact=Impact.CRITICAL,
-        passed=has_service_name,
-        score_ratio=1.0 if has_service_name else 0.0,
-        summary="service.name is present." if has_service_name else "Missing service.name / service_name across signals.",
-        remediation="Configure OTel Resource attribute `service.name` in your SDK or OTLP Collector resource processor.",
+        passed=passed,
+        score_ratio=score_ratio,
+        summary=summary,
+        evidence=evidence,
+        remediation="Configure a real OTel Resource attribute `service.name` in your SDK or OTLP Collector resource processor.",
     )
 
 
