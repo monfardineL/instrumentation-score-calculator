@@ -3,6 +3,10 @@ name = "instrumentation-score-calculator"
 version = "0.1.0"
 description = "CLI tool to evaluate telemetry instrumentation quality across Prometheus/Mimir, Loki, Tempo, and Pyroscope via Grafana MCP."
 readme = "README.md"
+license = { file = "LICENSE" }
+classifiers = [
+    "License :: OSI Approved :: GNU General Public License v3 (GPLv3)",
+]
 requires-python = ">=3.11"
 dependencies = [
     "httpx>=0.27.0",

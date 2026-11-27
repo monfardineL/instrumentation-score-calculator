@@ -99,3 +99,69 @@ isc score --config isc.yaml --format json | python3 scripts/json_to_html.py - -o
 # Or convert an existing JSON file
 python3 scripts/json_to_html.py report.json -o report.html
 ```
+
+## Adding New Rules
+
+Rules live under `isc/rules/` grouped by signal category:
+- `isc/rules/resource.py` (`RES-*`) — Resource attributes
+- `isc/rules/metrics.py` (`MET-*`) — Prometheus / Mimir metrics
+- `isc/rules/logs.py` (`LOG-*`) — Loki logs & structured metadata
+- `isc/rules/traces.py` (`SPA-*`) — Tempo spans & trace propagation
+- `isc/rules/profiling.py` (`PRO-*`) — Pyroscope continuous profiling
+
+If you create a new module under `isc/rules/`, import it in `isc/rules/__init__.py` so its `@register_rule` decorators run on startup.
+
+### Rule Conventions
+- Decorate `(bundle: TelemetryBundle, config: TargetConfig) -> RuleResult` with `@register_rule(rule_id=..., signal=..., title=..., impact=..., description=...)`.
+- **Impact weights:** `Impact.CRITICAL` (`4`), `Impact.IMPORTANT` (`2`), `Impact.NORMAL` (`1`).
+- **`score_ratio`:** `1.0` for full pass, `0.0` for fail, or a fractional float in `[0.0, 1.0]` for partial compliance.
+- **Missing data:** return `skipped_result(...)` when the target has no data for that signal (unless the rule specifically asserts presence, like `LOG-004` or `PRO-001`).
+
+### Example Rule
+
+```python
+from isc.models import Impact, RuleResult, Signal, TargetConfig, TelemetryBundle
+from isc.rules.base import register_rule, skipped_result
+
+
+@register_rule(
+    rule_id="RES-004",
+    signal=Signal.RESOURCE,
+    title="service.namespace attribute present",
+    impact=Impact.NORMAL,
+    description="Telemetry should include service.namespace to group related services.",
+)
+def check_service_namespace(bundle: TelemetryBundle, config: TargetConfig) -> RuleResult:
+    if not (bundle.metrics or bundle.logs or bundle.traces):
+        return skipped_result(
+            "RES-004", Signal.RESOURCE, "service.namespace attribute present", Impact.NORMAL,
+            "No telemetry signals collected.",
+        )
+    # Inspect bundle signals and return RuleResult(..., passed=..., score_ratio=..., summary=..., remediation=...)
+    return RuleResult(
+        rule_id="RES-004",
+        signal=Signal.RESOURCE,
+        title="service.namespace attribute present",
+        impact=Impact.NORMAL,
+        passed=True,
+        score_ratio=1.0,
+        summary="service.namespace is present.",
+    )
+```
+
+### Testing & Configuration
+- Add passing and failing unit tests in `tests/test_rules.py`.
+- Verify rule registration and tests:
+  ```bash
+  isc rules
+  pytest -v
+  ```
+- Any rule can be opted out per target in `isc.yaml`:
+  ```yaml
+  disabled_rules:
+    - "PRO-001"
+  ```
+
+## License
+
+This project is licensed under the **GNU General Public License v3.0 (GPL-3.0)** — see [LICENSE](LICENSE) for the full text.
