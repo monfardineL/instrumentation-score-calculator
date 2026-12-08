@@ -99,18 +99,28 @@ def check_metric_cardinality(bundle: TelemetryBundle, config: TargetConfig) -> R
             "No metrics collected for target.",
         )
 
-    violations: list[str] = []
+    label_violations: list[str] = []
+    series_violations: list[str] = []
+    max_series = 0
     for m in bundle.metrics:
         for lbl in m.labels:
             risky = _HIGH_CARDINALITY_LABELS.intersection(lbl.keys())
             if risky:
-                violations.append(f"{m.name} has high-cardinality labels: {', '.join(sorted(risky))}")
+                label_violations.append(f"{m.name} has high-cardinality labels: {', '.join(sorted(risky))}")
                 break
         if m.unique_series_count > 5000:
-            violations.append(f"{m.name} has {m.unique_series_count} active series (>5000)")
+            max_series = max(max_series, m.unique_series_count)
+            series_violations.append(f"{m.name} has {m.unique_series_count} active series (>5000)")
 
+    violations = label_violations + series_violations
     passed = len(violations) == 0
-    ratio = max(0.0, 1.0 - (len(violations) / len(bundle.metrics)))
+    series_score = 1.0 if max_series <= 5000 else max(0.0, round(1.0 - 0.5 * (max_series / 5000.0), 2))
+    label_score = (
+        1.0
+        if not label_violations
+        else max(0.0, round(0.25 - 0.25 * (len(label_violations) - 1), 2))
+    )
+    ratio = min(series_score, label_score)
     return RuleResult(
         rule_id="MET-003",
         signal=Signal.METRICS,

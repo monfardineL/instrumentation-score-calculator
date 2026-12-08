@@ -6,7 +6,7 @@ import json
 import re
 from typing import Any
 
-from isc.models import LogEntry, MetricSeries, SpanSummary, TraceSummary
+from isc.models import LogEntry, MetricSeries, SpanSummary, TraceSearchStats, TraceSummary
 
 _DOT_LABEL_RE = re.compile(r'label\s*=\s*"([^"]+)"')
 
@@ -204,11 +204,13 @@ def parse_loki_logs(logs_raw: Any) -> list[LogEntry]:
     for item in items:
         if not isinstance(item, dict):
             continue
-        if "line" in item:
+        if "values" not in item and (
+            "line" in item or "structuredMetadata" in item or "timestamp" in item
+        ):
             labels = {str(k): str(v) for k, v in (item.get("labels") or {}).items()}
             sm = item.get("structuredMetadata") if isinstance(item.get("structuredMetadata"), dict) else None
             ts = str(item.get("timestamp", "")).strip('"')
-            line = str(item.get("line", ""))
+            line = str(item.get("line") or "")
             structured, lvl, trace_id, span_id = parse_log_entry(line, labels, sm)
             entries.append(
                 LogEntry(
@@ -254,6 +256,32 @@ def _unwrap_otlp_attr_value(val: Any) -> Any:
     if "arrayValue" in val and isinstance(val["arrayValue"], dict):
         return [_unwrap_otlp_attr_value(v) for v in val["arrayValue"].get("values", [])]
     return val
+
+
+def parse_tempo_search_stats(traces_raw: Any) -> TraceSearchStats:
+    """Extract aggregate root-span and root-name stats from tempo_traceql-search output."""
+    trace_list = traces_raw if isinstance(traces_raw, list) else (traces_raw or {}).get("traces", [])
+    total = 0
+    missing_roots = 0
+    root_names: list[str] = []
+    for t in trace_list or []:
+        if not isinstance(t, dict):
+            continue
+        tid = t.get("traceID") or t.get("trace_id") or ""
+        if not tid:
+            continue
+        total += 1
+        root_svc = str(t.get("rootServiceName") or "").strip()
+        if not root_svc or root_svc == "<root span not yet received>":
+            missing_roots += 1
+        root_name = str(t.get("rootTraceName") or "").strip()
+        if root_name:
+            root_names.append(root_name)
+    return TraceSearchStats(
+        total_traces=total,
+        missing_root_count=missing_roots,
+        root_trace_names=root_names,
+    )
 
 
 def parse_tempo_search_traces(traces_raw: Any) -> list[TraceSummary]:
@@ -412,12 +440,19 @@ def parse_pyroscope_result(prof_raw: Any) -> tuple[int, list[str]]:
         funcs = _extract_functions_from_dot(prof_raw["profile"])[:200]
 
     if total == 0:
-        metrics = prof_raw.get("metrics") or prof_raw.get("series") or []
+        metrics_container = prof_raw.get("metrics")
+        if isinstance(metrics_container, dict):
+            metrics = metrics_container.get("series") or []
+        elif isinstance(metrics_container, list):
+            metrics = metrics_container
+        else:
+            metrics = prof_raw.get("series") or []
+
         if isinstance(metrics, list):
             for series in metrics:
                 if not isinstance(series, dict):
                     continue
-                for pt in series.get("values", []):
+                for pt in series.get("values") or series.get("points") or []:
                     if isinstance(pt, dict):
                         total += int(float(pt.get("value", 0)))
                     elif isinstance(pt, (list, tuple)) and len(pt) > 1:

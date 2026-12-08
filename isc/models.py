@@ -234,6 +234,15 @@ class TraceSummary:
 
 
 @dataclass(slots=True)
+class TraceSearchStats:
+    """Aggregate summary across traces returned by Tempo search."""
+
+    total_traces: int = 0
+    missing_root_count: int = 0
+    root_trace_names: list[str] = field(default_factory=list)
+
+
+@dataclass(slots=True)
 class ProfileSummary:
     """Pyroscope profiling summary for the target."""
 
@@ -257,6 +266,7 @@ class TelemetryBundle:
     profiling: ProfileSummary = field(default_factory=ProfileSummary)
     collection_errors: dict[str, str] = field(default_factory=dict)
     target_selectors: dict[str, str] = field(default_factory=dict)
+    trace_search_stats: TraceSearchStats = field(default_factory=TraceSearchStats)
 
     def __post_init__(self) -> None:
         if not self.target_selectors and self.target_key and self.target_value:

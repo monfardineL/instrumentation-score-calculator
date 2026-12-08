@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections import defaultdict
 
-from isc.models import RuleResult, ScoreReport, Signal, TargetConfig, TelemetryBundle
+from isc.models import Impact, RuleResult, ScoreReport, Signal, TargetConfig, TelemetryBundle
 from isc.rules import ALL_RULES
 
 
@@ -37,11 +37,24 @@ def evaluate_bundle(bundle: TelemetryBundle, config: TargetConfig) -> ScoreRepor
         if any(not r.skipped for r in sig_results):
             signal_scores[sig.value] = _weighted_score(sig_results)
 
+    overall = _weighted_score(results)
+    active = [r for r in results if not r.skipped]
+    hard_crit_fails = sum(
+        1 for r in active if r.impact == Impact.CRITICAL and not r.passed and r.score_ratio == 0.0
+    )
+    partial_crit_fails = sum(
+        1 for r in active if r.impact == Impact.CRITICAL and not r.passed and r.score_ratio > 0.0
+    )
+    if hard_crit_fails > 0:
+        overall = min(overall, max(0.0, 70.0 - 5.0 * (hard_crit_fails - 1)))
+    elif partial_crit_fails > 0:
+        overall = min(overall, 85.0)
+
     return ScoreReport(
         target_name=config.name,
         selector=config.selector_display,
         lookback=config.lookback,
-        overall_score=_weighted_score(results),
+        overall_score=round(overall, 1),
         signal_scores=signal_scores,
         results=results,
         collection_errors=bundle.collection_errors,

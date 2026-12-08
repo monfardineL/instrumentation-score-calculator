@@ -31,6 +31,7 @@ from isc.providers.mcp_parsers import (
     parse_loki_volume,
     parse_prometheus_series,
     parse_pyroscope_result,
+    parse_tempo_search_stats,
     parse_tempo_search_traces,
     parse_tempo_trace,
 )
@@ -388,6 +389,7 @@ class GrafanaMCPProvider:
                     },
                 )
 
+            bundle.trace_search_stats = parse_tempo_search_stats(traces_raw)
             search_summaries = parse_tempo_search_traces(traces_raw)
             if "tempo_get-trace" in available and search_summaries:
                 full_traces = []

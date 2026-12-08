@@ -16,6 +16,7 @@ from isc.models import (
     SpanSummary,
     TargetConfig,
     TelemetryBundle,
+    TraceSearchStats,
     TraceSummary,
 )
 from isc.providers.fixture import FixtureProvider
@@ -314,3 +315,148 @@ def test_metric_trace_and_profiling_failures() -> None:
     assert not by_id["SPA-002"].passed
     assert not by_id["PRO-002"].passed
     assert not by_id["PRO-003"].passed
+
+
+def test_res_scoping_and_res_004_consistency() -> None:
+    cfg = TargetConfig(
+        name="web-front",
+        selectors={"appid": "these", "service_name": "these-service-digital-platform-web-front"},
+    )
+    bundle = TelemetryBundle(
+        target_key="appid",
+        target_value="these",
+        lookback="1h",
+        traces=[
+            TraceSummary(
+                trace_id="t1",
+                spans=[
+                    SpanSummary(
+                        trace_id="t1",
+                        span_id="s1",
+                        parent_span_id=None,
+                        name="GET /",
+                        service_name="uxeng-gui-front",
+                        resource_attributes={"service.name": "uxeng-gui-front", "service.version": "1.0.0"},
+                    ),
+                    SpanSummary(
+                        trace_id="t1",
+                        span_id="s2",
+                        parent_span_id="s1",
+                        name="GET /home",
+                        service_name="these-service-digital-platform-web-front",
+                        resource_attributes={
+                            "service.name": "these-service-digital-platform-web-front",
+                            "language": "jav",
+                            "telemetry.sdk.language": "dotnet",
+                            "deployment.environment": "prd",
+                            "domain": "dev",
+                            "service.instance.id": "these-service-digital-platform-web-front-prd",
+                        },
+                        span_attributes={"http.request.method": "GET"},
+                    ),
+                ],
+            )
+        ],
+    )
+    report = evaluate_bundle(bundle, cfg)
+    by_id = {r.rule_id: r for r in report.results}
+    assert not by_id["RES-002"].passed  # must not inherit uxeng-gui-front's service.version
+    assert not by_id["RES-004"].passed
+    assert by_id["RES-004"].score_ratio == 0.0
+    assert len(by_id["RES-004"].evidence) == 3
+
+
+def test_met_003_no_dilution_across_runtime_metrics() -> None:
+    cfg = _base_config()
+    metrics = [
+        MetricSeries(name=f"dotnet_gauge_{i}", labels=[{"appid": "these"}], unique_series_count=8)
+        for i in range(48)
+    ]
+    metrics.append(
+        MetricSeries(
+            name="http_server_request_duration_seconds_bucket",
+            labels=[{"appid": "these"}],
+            unique_series_count=14895,
+        )
+    )
+    bundle = TelemetryBundle(target_key="appid", target_value="these", lookback="1h", metrics=metrics)
+    report = evaluate_bundle(bundle, cfg)
+    by_id = {r.rule_id: r for r in report.results}
+    assert not by_id["MET-003"].passed
+    assert by_id["MET-003"].score_ratio == 0.0
+    assert report.overall_score <= 70.0  # hard CRITICAL failure cap
+
+
+def test_log_005_zero_info_and_log_006_templates() -> None:
+    cfg = _base_config()
+    logs = [
+        LogEntry(
+            timestamp="2026-12-03T12:00:00Z",
+            line=f"An invalid cache buster value a{i:07x} was detected for bundle js_{i}",
+            labels={"appid": "these", "service_name": "web-front"},
+            structured_fields={
+                "_OriginalFormat_": "An invalid cache buster value {val} was detected",
+                "val": f"a{i:07x}",
+            },
+            level="WARNING",
+            trace_id="t1",
+            span_id="s1",
+        )
+        for i in range(20)
+    ]
+    bundle = TelemetryBundle(
+        target_key="appid",
+        target_value="these",
+        lookback="1h",
+        logs=logs,
+        log_stats=LogStats(
+            total_lines=100,
+            buckets_per_minute=[10] * 10,
+            level_counts={"WARN": 75, "ERROR": 25},
+        ),
+    )
+    report = evaluate_bundle(bundle, cfg)
+    by_id = {r.rule_id: r for r in report.results}
+    assert not by_id["LOG-005"].passed
+    assert any("No INFO logs" in ev for ev in by_id["LOG-005"].evidence)
+    assert by_id["LOG-005"].score_ratio < 0.5
+    assert not by_id["LOG-006"].passed
+    assert "duplicates: 95%" in by_id["LOG-006"].summary
+
+
+def test_spa_search_stats_and_unset_status_and_partial_crit_cap() -> None:
+    cfg = _base_config()
+    bundle = TelemetryBundle(
+        target_key="appid",
+        target_value="these",
+        lookback="1h",
+        traces=[
+            TraceSummary(
+                trace_id="t1",
+                spans=[
+                    SpanSummary(
+                        trace_id="t1",
+                        span_id="s1",
+                        parent_span_id=None,
+                        name="POST",
+                        service_name="svc",
+                        status_code="STATUS_CODE_UNSET",
+                        span_attributes={},
+                    )
+                ],
+            )
+        ],
+        trace_search_stats=TraceSearchStats(
+            total_traces=10,
+            missing_root_count=4,
+            root_trace_names=["GET /detail/601482536", "GET /search/lamp?kwrd=lamp", "GET /home"],
+        ),
+    )
+    report = evaluate_bundle(bundle, cfg)
+    by_id = {r.rule_id: r for r in report.results}
+    assert not by_id["SPA-001"].passed
+    assert by_id["SPA-001"].score_ratio > 0.0
+    assert not by_id["SPA-002"].passed
+    assert by_id["SPA-002"].score_ratio == 0.6
+    assert not by_id["SPA-003"].passed  # STATUS_CODE_UNSET must not count as populated
+    assert report.overall_score <= 85.0  # partial CRITICAL failure cap

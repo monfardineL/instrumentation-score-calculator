@@ -68,6 +68,15 @@ _SEMANTIC_ALIAS_PAIRS = (
 )
 
 
+_UUID_RE = re.compile(
+    r"\b[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\b"
+)
+_QUERY_STR_RE = re.compile(r"\?[^\s]+")
+_IPV4_RE = re.compile(r"\b\d{1,3}(?:\.\d{1,3}){3}\b")
+_HEX_TOKEN_RE = re.compile(r"\b[0-9a-fA-F]{6,}\b")
+_NUM_TOKEN_RE = re.compile(r"\b\d+\b")
+
+
 def _extract_message(entry: LogEntry) -> str:
     """Return the core message text of a log entry for noise/duplicate analysis."""
     if entry.structured_fields:
@@ -76,6 +85,22 @@ def _extract_message(entry: LogEntry) -> str:
             if isinstance(val, str) and val.strip():
                 return val.strip()
     return entry.line.strip()
+
+
+def _extract_message_template(entry: LogEntry) -> str:
+    """Return a normalized message template to catch parameterized/hash-varying log spam."""
+    if entry.structured_fields:
+        for key in ("_OriginalFormat_", "MessageTemplate", "message_template"):
+            val = entry.structured_fields.get(key)
+            if isinstance(val, str) and val.strip():
+                return val.strip()
+    msg = _extract_message(entry)
+    msg = _UUID_RE.sub("<uuid>", msg)
+    msg = _QUERY_STR_RE.sub("<query>", msg)
+    msg = _IPV4_RE.sub("<ip>", msg)
+    msg = _HEX_TOKEN_RE.sub("<hex>", msg)
+    msg = _NUM_TOKEN_RE.sub("<num>", msg)
+    return msg
 
 
 def _iter_structured_kv(fields: dict[str, Any], prefix: str = "") -> list[tuple[str, str]]:
@@ -352,20 +377,29 @@ def check_log_levels(bundle: TelemetryBundle, config: TargetConfig) -> RuleResul
     debug_cnt = counts.get("DEBUG", 0) + counts.get("TRACE", 0)
     error_cnt = counts.get("ERROR", 0) + counts.get("FATAL", 0) + counts.get("CRITICAL", 0)
 
+    info_cnt = counts.get("INFO", 0)
+    warn_cnt = counts.get("WARN", 0)
     unknown_ratio = unknown / total
     debug_ratio = debug_cnt / total
     error_ratio = error_cnt / total
 
     issues: list[str] = []
+    penalty = 0.0
     if unknown_ratio > 0.10:
         issues.append(f"{unknown_ratio:.0%} of logs lack a standard level (TRACE/DEBUG/INFO/WARN/ERROR).")
+        penalty += 0.35
     if debug_ratio > th.max_debug_ratio:
         issues.append(f"DEBUG/TRACE ratio is {debug_ratio:.0%} (threshold <= {th.max_debug_ratio:.0%}).")
+        penalty += 0.35
     if error_ratio > th.max_error_ratio:
         issues.append(f"ERROR/FATAL ratio is {error_ratio:.0%} (threshold <= {th.max_error_ratio:.0%}).")
+        penalty += min(0.85, 0.35 + (error_ratio - th.max_error_ratio) * 1.5)
+    if total >= 20 and info_cnt == 0 and (warn_cnt + error_cnt) / total >= 0.95:
+        issues.append("No INFO logs observed (100% WARN/ERROR — missing normal operational visibility).")
+        penalty += 0.25
 
     passed = len(issues) == 0
-    ratio = 1.0 if passed else max(0.0, 1.0 - 0.35 * len(issues))
+    ratio = 1.0 if passed else max(0.0, 1.0 - penalty)
     dist_str = ", ".join(f"{k}:{v}" for k, v in sorted(counts.items()))
     return RuleResult(
         rule_id="LOG-005",
@@ -398,10 +432,11 @@ def check_log_relevance(bundle: TelemetryBundle, config: TargetConfig) -> RuleRe
     compiled = [re.compile(p, re.IGNORECASE) for p in th.boilerplate_patterns]
 
     messages = [_extract_message(log) for log in bundle.logs]
+    templates = [_extract_message_template(log) for log in bundle.logs]
     empty_count = sum(1 for m in messages if len(m) < 4)
     boilerplate_count = sum(1 for m in messages if any(p.search(m) for p in compiled))
 
-    msg_counts = Counter(messages)
+    msg_counts = Counter(templates)
     repeated_excess = sum(cnt - 1 for cnt in msg_counts.values() if cnt > 3)
 
     total = len(bundle.logs)

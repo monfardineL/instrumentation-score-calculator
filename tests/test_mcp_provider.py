@@ -10,6 +10,7 @@ from isc.providers.mcp_parsers import (
     parse_loki_volume,
     parse_prometheus_series,
     parse_pyroscope_result,
+    parse_tempo_search_stats,
     parse_tempo_trace,
 )
 
@@ -85,6 +86,22 @@ def test_parse_loki_live_payloads() -> None:
     assert entries[0].span_id == "13d1b08d4279f67e"
     assert "Http" in entries[0].structured_fields
 
+    # Live grafana-mcp omits "line" when a log record has an empty body
+    no_line_payload = {
+        "data": [
+            {
+                "timestamp": '"1795803120000000000"',
+                "labels": {"appid": "these", "service_name": "these-service-digital-platform-bff-app"},
+                "structuredMetadata": {"detected_level": "Warning", "trace_id": "abc", "span_id": "def"},
+            }
+        ]
+    }
+    no_line_entries = parse_loki_logs(no_line_payload)
+    assert len(no_line_entries) == 1
+    assert no_line_entries[0].line == ""
+    assert no_line_entries[0].level == "WARNING"
+    assert no_line_entries[0].trace_id == "abc"
+
 
 def test_parse_tempo_get_trace_live_payload() -> None:
     trace_payload = {
@@ -129,3 +146,25 @@ def test_parse_pyroscope_dot_and_metrics_payload() -> None:
     total, funcs = parse_pyroscope_result(prof_payload)
     assert total == 200
     assert funcs == ["main.Handle", "0x7f123456"]
+
+    live_payload = {
+        "profile": 'digraph G { n1 [label="SearchAsync\\n50%"]; }',
+        "metrics": {"series": [{"points": [[1795800000, 1200], [1795800072, 800]]}]},
+    }
+    live_total, live_funcs = parse_pyroscope_result(live_payload)
+    assert live_total == 2000
+    assert live_funcs == ["SearchAsync"]
+
+
+def test_parse_tempo_search_stats() -> None:
+    search_payload = {
+        "traces": [
+            {"traceID": "t1", "rootServiceName": "svc-a", "rootTraceName": "GET /detail/12345"},
+            {"traceID": "t2", "rootServiceName": "<root span not yet received>"},
+            {"traceID": "t3", "rootServiceName": "svc-a", "rootTraceName": "GET /search/item?kwrd=lamp"},
+        ]
+    }
+    stats = parse_tempo_search_stats(search_payload)
+    assert stats.total_traces == 3
+    assert stats.missing_root_count == 1
+    assert stats.root_trace_names == ["GET /detail/12345", "GET /search/item?kwrd=lamp"]

@@ -14,6 +14,7 @@ from isc.models import (
     SpanSummary,
     TargetConfig,
     TelemetryBundle,
+    TraceSearchStats,
     TraceSummary,
 )
 
@@ -85,6 +86,13 @@ class FixtureProvider:
             total_samples=int(prof_raw.get("total_samples", 0)),
         )
 
+        ts_raw = raw.get("trace_search_stats") or {}
+        trace_search_stats = TraceSearchStats(
+            total_traces=int(ts_raw.get("total_traces", 0)),
+            missing_root_count=int(ts_raw.get("missing_root_count", 0)),
+            root_trace_names=list(ts_raw.get("root_trace_names", [])),
+        )
+
         return TelemetryBundle(
             target_key=raw.get("target_key", config.selector_key),
             target_value=raw.get("target_value", config.selector_value),
@@ -96,4 +104,5 @@ class FixtureProvider:
             profiling=profiling,
             collection_errors=dict(raw.get("collection_errors", {})),
             target_selectors=dict(raw.get("target_selectors") or config.selectors),
+            trace_search_stats=trace_search_stats,
         )
